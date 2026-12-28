@@ -1,20 +1,13 @@
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-build/
-dist/
-.pytest_cache/
-
-# Virtual environments
-.venv/
-venv/
+# Go build output
+/dist/
+*.test
+coverage.out
 
 # Secrets and local configuration: never commit these
 .env
 .env.*
 
-# Scanner runtime data: the seen ledger is local state, not source
+# Scanner runtime data: the seen ledgers are local state, not source
 data/*.jsonl
 .ledger-*.tmp
 

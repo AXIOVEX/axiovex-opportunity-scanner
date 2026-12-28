@@ -5,9 +5,17 @@ description: Use when scanning SAM.gov for federal contract opportunities matchi
 
 # SAM.gov Opportunity Scanner
 
-This skill covers the `axiovex-opportunity-scanner` MCP server: three tools
-over the SAM.gov Get Opportunities API v2, plus a seen ledger that makes
-repeated scans report only what is new or changed.
+This skill covers the `samgov-scanner` MCP server (Go binary, spec 001 of
+the Axiovex Opportunity Scanner suite): three tools over the SAM.gov Get
+Opportunities API v2, plus a seen ledger that makes repeated scans report
+only what is new or changed. The binary with no arguments is the MCP stdio
+server; the `scan` subcommand is the CLI for scheduled runs, for example:
+
+```bash
+dist/samgov-scanner scan --days 4 --profile examples/axiovex-profile.json
+```
+
+(digest on stdout, exit 2 on error — the shape a cron job consumes).
 
 ## When to use which tool
 

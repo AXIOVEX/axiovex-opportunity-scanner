@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+The suite release: the repo is now a Go monorepo with three MCP
+servers sharing profile, ledger, and digest packages.
+
+### Added
+
+- Michigan opportunity scanner (`cmd/michigan-scanner`, spec 002):
+  the same profile / ledger / digest pattern for State of Michigan
+  solicitations, built against a documented `Source` interface.
+  Its shipped source returns `route_unavailable`: SIGMA VSS has no
+  public API or feed, and this project does not scrape or automate
+  web UIs. Spec 002's plan records the full route research. The
+  example profile is provisional and keyword-based; Axiovex's
+  registered SIGMA commodity codes are not in any written record.
+- Grants-intelligence server (`cmd/grants-intel`, spec 003):
+  searches the Grants.gov public search API (unauthenticated; no
+  credential held) with keyword, status, eligibility, agency, and
+  funding filters, the shared ledger, and a digest that opens with
+  its standing note. Intelligence only: it never submits, starts,
+  or prepares an application, and Axiovex's SAM.gov Financial
+  Assistance Response is No.
+- Per-server agent skill files under `skills/` (SAM.gov, Michigan,
+  grants intelligence).
+- Spec-kit + AEE packages for specs 002 and 003.
+
+### Changed
+
+- The SAM.gov scanner is rewritten in Go (`cmd/samgov-scanner` +
+  `internal/samgov`) on the official MCP Go SDK, preserving the
+  v0.1.1 behavior contract exactly: `ncode`/`ccode`/`ptype`
+  parameters, agency derivation from `fullParentPathName`, the
+  client-side NAICS and notice-type guards, the set-aside gate,
+  and the error contract. Each server is now a single static
+  binary that is both the MCP server and the scan CLI (the `scan`
+  subcommand replaces `bin/scan.py`, with the same flags and
+  semantics; the default ledger path is `data/seen-ledger.jsonl`
+  relative to the working directory).
+- The connector credential exchange is implemented natively in Go
+  (authd over its unix socket); the `SAM_GOV_API_KEY` environment
+  fallback is unchanged. The on-disk seen-ledger format is
+  unchanged, so Python-era ledgers stay valid; the first Go scan
+  reclassified its 36 known notices once as updated because the
+  canonical record hash is computed over the Go normalized form,
+  with every `firstSeen` preserved.
+- The profile schema grew optional fields for the new servers
+  (`keywords`, `commodity_codes`, `agencies`, `eligibilities`,
+  `funding_categories`, `funding_instruments`, `opp_statuses`);
+  unknown fields are still rejected.
+- The suite version now lives in `internal/version`; the CI
+  workflow runs Go build, vet, and tests.
+
+### Fixed
+
+- Transport error text can no longer carry the request URL: Go's
+  `*url.Error` embeds it, and the URL holds the credential
+  parameter. The transport unwraps URL errors before formatting a
+  failure, and a regression test (TC-3f) pins the invariant. The
+  production HTTP client also allows a 30-second TLS handshake
+  (the default 10 seconds timed out on this API's egress path)
+  inside its 60-second overall timeout.
+
+### Removed
+
+- The Python implementation: `src/`, `tests/`, `bin/`,
+  `pyproject.toml`, and `requirements.txt` leave main. Version
+  0.1.1 (tag `v0.1.1`) is the last Python release; the Python code
+  stays reachable at tags `v0.1.0` and `v0.1.1`.
+
 ## [0.1.1] - 2026-12-28
 
 ### Fixed

@@ -1,58 +1,116 @@
-# Axiovex Opportunity Scanner
+# Axiovex Opportunity Scanner Suite
 
-An MCP server and CLI that scan SAM.gov for federal contract opportunities
-matching a configurable filter profile, and report each matching notice
-exactly once, plus once more when the notice changes.
+Three MCP servers and CLIs that watch public opportunity sources for
+Axiovex Systems, LLC, each reporting every matching notice exactly
+once, plus once more when it changes:
 
-SAM.gov is the U.S. federal government's system for contract opportunities.
-This tool wraps its public Get Opportunities API v2 so an AI assistant (or a
-scheduled job) can run a standing watch: pull new notices for a set of NAICS
-codes, keep the set-asides and notice types you care about, and diff the
-result against a local seen ledger so yesterday's notices are not reported
-again today.
+| Server | Source | Spec | What it watches |
+| --- | --- | --- | --- |
+| `samgov-scanner` | SAM.gov Get Opportunities API v2 | [spec 001](specs/001-opportunity-scanner/) | Federal contract opportunities (procurement) |
+| `michigan-scanner` | Michigan state solicitations (SIGMA VSS) | [spec 002](specs/002-michigan-scanner/) | State of Michigan contract opportunities |
+| `grants-intel` | Grants.gov public search API | [spec 003](specs/003-grants-intelligence/) | Federal grant opportunities, intelligence only |
 
-Procurement notices only. The scanner does not search grants or financial
-assistance listings, does not score or rank bids, and takes no action in
-SAM.gov. It reads public notices and reports them.
+All three share one design: a JSON filter profile drives a scan, a
+local seen ledger (`data/*.jsonl`) records what has been reported,
+and a scan returns only what is new or changed. Each binary is both
+an MCP server (stdio, no arguments) and a scan CLI (the `scan`
+subcommand), over the same code path.
 
-## Tools
+Two of the three servers are live today. The Michigan server is
+complete but its source reports `route_unavailable`: Michigan
+publishes solicitations only inside SIGMA VSS, which has no public
+API or feed, and this project does not scrape or automate web UIs.
+The full route research is in spec 002's plan.
 
-The MCP server (stdio) exposes three tools:
+## Why Go
 
-| Tool | What it does |
-| --- | --- |
-| `search_opportunities` | Search notices over a posted-date window. Filters: NAICS codes (one request per code, merged and deduped), PSC code, set-aside code, notice types, keyword, state, limit and offset. |
-| `get_opportunity` | Fetch one notice by its SAM.gov `noticeId`. |
-| `scan_new` | Run a profile scan and return only notices that are new or changed since the last scan recorded in the seen ledger. Updates the ledger as a side effect. |
+The suite was rewritten from Python to Go at v0.2.0 (the Python
+implementation remains at tags v0.1.0 and v0.1.1). The workload is
+I/O-bound HTTP + JSON + a local ledger. Go gives:
 
-Dates are ISO (`YYYY-MM-DD`) in and out of the tools; the server converts to
-the API's `MM/DD/YYYY` format and rejects reversed or over-one-year windows
-before any request is made.
+- **Single static binaries** per server with zero runtime
+  dependencies — nothing to install, pin, or keep current for users.
+- **An official MCP SDK** (github.com/modelcontextprotocol/go-sdk).
+- **A strong standard-library HTTP stack**, which is all this
+  workload needs.
 
-## Install
+Rust with Python bindings would have doubled the build and
+packaging surface for no measurable gain at this workload, and a
+Python runtime dependency is exactly the install friction the
+binaries remove.
 
-Requires Python 3.11 or newer.
+## Build
+
+Requires Go 1.25 or newer.
 
 ```bash
 git clone https://github.com/AXIOVEX/axiovex-opportunity-scanner.git
 cd axiovex-opportunity-scanner
-python3 -m venv .venv
-.venv/bin/pip install .
+go build -o dist/samgov-scanner ./cmd/samgov-scanner
+go build -o dist/michigan-scanner ./cmd/michigan-scanner
+go build -o dist/grants-intel ./cmd/grants-intel
 ```
 
-Or with uv:
+Run the tests (mocked HTTP, no network, no key needed):
 
 ```bash
-uv pip install git+https://github.com/AXIOVEX/axiovex-opportunity-scanner
+go test ./...
 ```
 
-Run the MCP server:
+## samgov-scanner — SAM.gov contract opportunities
+
+Wraps the SAM.gov Get Opportunities API v2 so an AI assistant (or a
+scheduled job) can run a standing watch: pull new notices for a set
+of NAICS codes, keep the set-asides and notice types you care
+about, and diff the result against the seen ledger.
+
+**Procurement notices only.** This server does not search grants or
+financial assistance listings, does not score or rank bids, and
+takes no action in SAM.gov. It reads public notices and reports
+them. (Grant visibility lives in the separate `grants-intel`
+server, under its own intelligence-only rule.)
+
+Tools: `search_opportunities` (window search; filters include NAICS
+codes — one request per code, merged and deduped — PSC code,
+set-aside, notice types, keyword, state), `get_opportunity` (one
+notice by `noticeId`), `scan_new` (profile scan returning only new
+and changed notices; updates the ledger). Dates are ISO
+(`YYYY-MM-DD`) in and out; the server converts to the API's
+`MM/DD/YYYY` and rejects reversed or over-one-year windows before
+any request.
+
+### Credential
+
+SAM.gov API keys are free. Sign in at SAM.gov, open Account Details,
+and request a Public API Key. An account with a role at a registered
+entity gets 1,000 requests per day; a basic account gets 10. Keys
+rotate every 90 days.
+
+The server reads the key two ways, in this order:
+
+1. **Connector credential exchange.** In the Muse deployment used
+   by Axiovex, the key lives in a registered connection and reaches
+   the request as a surrogate through the host's credential
+   exchange; the server never sees that key.
+2. **`SAM_GOV_API_KEY` environment variable.** The standard
+   standalone MCP route.
+
+The key is never a tool argument, never written to a file by this
+project, and never appears in logs, output, error text, or the seen
+ledger. If no key is available, calls fail closed with a
+`credential_unavailable` error. Nothing falls back to an
+unauthenticated request.
+
+### CLI
 
 ```bash
-axiovex-opportunity-scanner
-# or, from a source checkout without installing:
-PYTHONPATH=src python3 -m samgov_scanner.server
+dist/samgov-scanner scan --days 7 --profile examples/axiovex-profile.json
 ```
+
+Exit 0 means the scan completed (an empty scan is a success). Exit
+2 means a scanner error; the error code and message go to stderr.
+The default ledger is `data/seen-ledger.jsonl` relative to the
+working directory; run from the repo root or pass `--ledger`.
 
 Example MCP client configuration:
 
@@ -60,7 +118,7 @@ Example MCP client configuration:
 {
   "mcpServers": {
     "samgov-opportunities": {
-      "command": "axiovex-opportunity-scanner",
+      "command": "/path/to/dist/samgov-scanner",
       "env": {
         "SAM_GOV_API_KEY": "your key here",
         "SAMGOV_SCANNER_PROFILE": "/path/to/my-profile.json"
@@ -70,100 +128,131 @@ Example MCP client configuration:
 }
 ```
 
-## Credential
+## michigan-scanner — Michigan state opportunities
 
-SAM.gov API keys are free. Sign in at SAM.gov, open Account Details, and
-request a Public API Key. An account with a role at a registered entity gets
-1,000 requests per day; a basic account gets 10. Keys rotate every 90 days.
+The Michigan counterpart: same profile, ledger, and digest pattern,
+for State of Michigan solicitations. Tools:
+`search_opportunities` (keywords / commodity codes),
+`get_opportunity`, `scan_new`. Ledger:
+`data/michigan-ledger.jsonl`.
 
-The server reads the key two ways, in this order:
+**Current state, stated plainly:** there is no lawful programmatic
+public route to Michigan solicitations today. SIGMA VSS — the
+state's system of record — offers no public API or feed; its public
+search is a stateful proprietary web UI; the michigan.gov Vendor
+Opportunity Dashboard is a Power BI embed with no supported data
+API; MITN/BidNet gates detail behind registration. This server
+therefore ships complete against a documented `Source` interface,
+and its shipped source returns a `route_unavailable` error carrying
+that finding (exit 2 from the CLI). When a lawful route exists — an
+official feed, a published dataset, a licensed API — it lands as a
+new `Source` implementation with no change to the tools, the
+profile, or the ledger. Spec 002 records the research and the
+interface.
 
-1. **Connector credential exchange.** In the Muse deployment used by
-   Axiovex, the key lives in a registered connection and reaches the
-   request as a surrogate through the host's credential exchange. The
-   server never sees that key. This is the default when the exchange is
-   available.
-2. **`SAM_GOV_API_KEY` environment variable.** The standard standalone MCP
-   route: set the variable in your MCP client configuration as shown
-   above.
+The example profile (`examples/axiovex-michigan-profile.json`) is
+**provisional**: keyword-based, mapped from Axiovex's SAM service
+lines, because Axiovex's registered SIGMA commodity-code
+selections are not in any written record. It is marked provisional
+in its name and will be replaced with the registered codes once
+they are confirmed on the live SIGMA vendor record (Axiovex's
+Vendor Code is VS0394396).
 
-The key is never a tool argument, never written to a file by this project,
-and never appears in logs, output, or the seen ledger. If no key is
-available, calls fail closed with a `credential_unavailable` error. Nothing
-falls back to an unauthenticated request.
+```bash
+dist/michigan-scanner scan --profile examples/axiovex-michigan-profile.json
+# exits 2 today: route_unavailable (see spec 002)
+```
+
+## grants-intel — federal grant intelligence
+
+**Intelligence only: visibility and research. This server never
+submits, starts, or prepares a grant application, and nothing in it
+presents Axiovex Systems, LLC as a grant applicant.** Axiovex's
+SAM.gov registration carries a Financial Assistance Response of No;
+this server exists so a human can see the federal funding landscape
+around Axiovex's research and workforce programs, nothing more.
+
+It searches the Grants.gov public search API — the same public,
+unauthenticated endpoint the Grants.gov website's own search uses —
+so it holds no credential of any kind. Tools:
+`search_opportunities` (keyword search with status, eligibility,
+agency, funding-category, and funding-instrument filters),
+`get_opportunity` (one opportunity's detail), `scan_new` (profile
+scan; a profile must name at least one keyword). Ledger:
+`data/grants-ledger.jsonl`. Every scan digest opens with the
+intelligence-only note above.
+
+```bash
+dist/grants-intel scan --profile examples/axiovex-grants-profile.json
+```
 
 ## Filter profiles
 
-A scan is driven by a JSON profile. With no profile configured, a scan
-applies no filters: one unfiltered pull, every notice kept. Supply your own
-profile with the `profile_path` argument of `scan_new`, the `--profile`
-flag of the CLI, or the `SAMGOV_SCANNER_PROFILE` environment variable.
+Scans are driven by JSON profiles. Supply one with the
+`profile_path` argument of `scan_new`, the `--profile` flag of a
+CLI, or the server's environment variable (`SAMGOV_SCANNER_PROFILE`,
+`MICHIGAN_SCANNER_PROFILE`, `GRANTS_INTEL_PROFILE`). Fields (all
+optional unless a server says otherwise):
 
-Profile schema (all fields optional):
+| Field | Used by | Meaning |
+| --- | --- | --- |
+| `name` | all | Free-text label, shown in the digest header. |
+| `keywords` | grants, michigan | Search keywords. Required for a grants scan. |
+| `naics_codes` | samgov | NAICS codes; a scan makes one wide pull per code. |
+| `psc_codes` | samgov | PSC codes of interest, carried for search and reporting. |
+| `commodity_codes` | michigan | State commodity codes (NIGP) for guard filtering. |
+| `kept_set_asides` | samgov | Set-aside codes to keep; JSON `null` means unrestricted. Omit to keep all. |
+| `notice_types` | samgov | API notice type codes: `o` solicitation, `k` combined synopsis/solicitation, `r` sources sought, `p` presolicitation. |
+| `agencies` | grants, michigan | Agency codes/names to keep (client-side guard for grants). |
+| `eligibilities` | grants | Grants.gov eligibility codes, sent to the API. |
+| `funding_categories` | grants | Grants.gov funding category codes, sent to the API. |
+| `funding_instruments` | grants | Grants.gov funding instrument codes, sent to the API. |
+| `opp_statuses` | grants | Opportunity statuses; default `posted` + `forecasted`. |
 
-| Field | Meaning |
-| --- | --- |
-| `name` | Free-text label, shown in the scan digest header. |
-| `naics_codes` | List of NAICS codes. A scan makes one wide pull per code. Empty means one pull with no NAICS filter. |
-| `psc_codes` | List of PSC codes of interest, carried for search and reporting. A scan keys on NAICS; callers filter on `pscCode` client-side. |
-| `kept_set_asides` | List of SAM.gov set-aside codes to keep. The JSON `null` entry means unrestricted notices (no set-aside on the notice). Omit the field to keep every set-aside. |
-| `notice_types` | List of API notice type codes: `o` solicitation, `k` combined synopsis/solicitation, `r` sources sought, `p` presolicitation. Empty means no type filter. |
-
-An example profile ships at `examples/axiovex-profile.json`: the registered
-NAICS and PSC codes of Axiovex Systems, LLC (public on its published
-capability statement), keeping total small business set-asides (`SBA`) and
-unrestricted notices across the four notice types above.
+Unknown fields are rejected, so a mistyped profile fails loudly
+instead of scanning unfiltered. Example profiles ship in
+`examples/`: the Axiovex SAM.gov profile (its registered NAICS and
+PSC codes, public on its published capability statement), the
+provisional Michigan profile, and the grants-intelligence profile.
 
 ## The scan and the seen ledger
 
-`scan_new` and the CLI share one code path:
+All three servers share the pattern:
 
-1. For each NAICS code in the profile, one wide pull (`limit=1000`) over the
-   posted window, paging while the API reports more records. A nine-code
-   profile costs about nine requests per scan, far inside the 1,000/day
-   entity-role budget.
-2. Notices the profile's set-aside gate drops are discarded.
-3. Each remaining notice is compared with the seen ledger
-   (`data/seen-ledger.jsonl`, one JSON object per line, keyed by
-   `noticeId`). A notice is **new** when its ID is absent. It is **updated**
-   when its `updatedDate` advanced, or the hash of its normalized record
-   changed. `firstSeen` is recorded once and never moves.
-4. The scan returns only the new and updated notices, and the ledger is
-   written back atomically.
-
-## CLI
-
-The CLI runs the same scan without MCP and prints a plain-language digest
-(title, agency, NAICS, set-aside, response deadline, SAM.gov link per
-notice), which suits a scheduled job:
-
-```bash
-PYTHONPATH=src python3 bin/scan.py --days 7 --profile examples/axiovex-profile.json
-```
-
-Exit code 0 means the scan completed (an empty scan is a success). Exit code
-2 means a scanner error; the error code and message go to stderr.
+1. Pull matching records from the source (for SAM.gov: one wide
+   pull per NAICS code, `limit=1000`, paging while the API reports
+   more; a nine-code profile costs about nine requests, far inside
+   the 1,000/day entity-role budget).
+2. Drop records the profile's guards reject (for SAM.gov: the
+   set-aside gate plus the client-side NAICS and notice-type guards
+   — the API silently ignores unknown filter parameters, so the
+   scan re-checks what each record itself carries).
+3. Compare each record with the seen ledger (one JSON object per
+   line, keyed by ID). **New** when the ID is absent; **updated**
+   when the upstream updated stamp advanced or the normalized
+   record's hash changed. `firstSeen` is recorded once and never
+   moves.
+4. Return only the new and updated records; write the ledger back
+   atomically.
 
 ## Errors
 
-Tools return errors as JSON objects `{"error": <code>, "message": <text>}`
-rather than raising. Codes: `invalid_window`, `invalid_profile`,
-`credential_unavailable`, `credential_rejected`, `rate_limited` (HTTP 429,
-never retried inside a call), `upstream_error`, `bad_response`, `not_found`.
+Tools return errors as JSON objects `{"error": <code>, "message":
+<text>}` rather than raising. Codes include `invalid_window`,
+`invalid_profile`, `invalid_request`, `credential_unavailable`,
+`credential_rejected`, `rate_limited` (HTTP 429, never retried
+inside a call), `upstream_error`, `bad_response`, `not_found`, and
+`route_unavailable` (Michigan, until a lawful route exists).
 
 ## Development
 
-The specification of record is `specs/001-opportunity-scanner/` (spec-kit:
-spec, plan, tasks, and AEE claims, each claim carrying a falsifier and test
-cases). Read `AGENTS.md` before changing anything: it carries the working
-rules for this repo, including test scoping, changelog discipline, and
-semantic versioning.
-
-Run the tests (mocked HTTP, no network, no key needed):
-
-```bash
-python3 -m unittest discover -s tests -v
-```
+The specifications of record live in `specs/` — spec 001 (SAM.gov),
+spec 002 (Michigan), spec 003 (grants intelligence) — each in
+spec-kit shape: spec, plan, tasks, and AEE claims with falsifiers
+and test cases. Read `AGENTS.md` before changing anything: it
+carries the working rules for this repo, including test scoping,
+changelog discipline, semantic versioning, and the credential hard
+rule. Agent skill files for each server live in `skills/`.
 
 ## License
 
