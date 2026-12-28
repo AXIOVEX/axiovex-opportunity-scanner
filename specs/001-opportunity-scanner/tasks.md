@@ -148,9 +148,15 @@ so the scan pulled the unfiltered board.
 
 - 2026-12-28, after the 0.1.1 release: `python3 bin/scan.py --days 7
   --profile examples/axiovex-profile.json` (9 API requests, one per
-  profile NAICS code). Result recorded in the fix report to the owner:
-  digest headline counts and first matches, plus a spot-check of five
-  ledgered notices' NAICS codes against the profile.
+  profile NAICS code). Result: 36 notices matched the profile, 36 new,
+  0 updated; the rebuilt ledger holds exactly those 36. Spot-check:
+  all 36 digest NAICS codes are in the profile (the distinct set is
+  exactly the profile's nine codes), the first five checked individually
+  (541512, 541715, 541512, 541612, 518210) all match, and every digest
+  set-aside is SBA or unrestricted. Agencies render from
+  `fullParentPathName` (for example "Dept of Defense / Dept of the
+  Navy"). Known cosmetic quirk: when the first two path segments are
+  the same organization (NASA, VA), the agency line repeats it.
 
 ## Blocked on the API key
 
