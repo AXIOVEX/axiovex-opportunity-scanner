@@ -79,10 +79,14 @@ def build_params(
         "limit": clamp_limit(limit),
         "offset": int(offset),
     }
+    # The v2 API's documented filter names are ncode (NAICS) and ccode
+    # (PSC/classification). It silently ignores naicsCode / pscCode, which
+    # is how the first live scan came back unfiltered (spec 001, second
+    # amendment, 2026-12-28).
     if naics_code:
-        params["naicsCode"] = naics_code
+        params["ncode"] = naics_code
     if psc_code:
-        params["pscCode"] = psc_code
+        params["ccode"] = psc_code
     if set_aside:
         params["typeOfSetAside"] = set_aside
     if notice_types:
@@ -94,19 +98,55 @@ def build_params(
     return params
 
 
-def normalize_notice(raw: dict) -> dict:
-    """Reduce one API record to the spec's normalized notice shape."""
+_SMALL_WORDS = {"of", "the", "and", "for"}
+
+
+def _title_segment(segment: str) -> str:
+    """Title-case one all-caps path segment for display: small words stay
+    lowercase (except as the first word) and short all-caps acronyms
+    (US, DOD) are preserved."""
+    words = []
+    for index, word in enumerate(segment.split()):
+        if index > 0 and word.lower() in _SMALL_WORDS:
+            words.append(word.lower())
+        elif word.isalpha() and word.isupper() and len(word) <= 3:
+            words.append(word)
+        else:
+            words.append(word.capitalize())
+    return " ".join(words)
+
+
+def derive_agency(raw: dict) -> str:
+    """Agency display name for a record.
+
+    Search records carry no organizationName; the hierarchy is the
+    dot-separated fullParentPathName (DEPT OF DEFENSE.DEPT OF THE
+    NAVY.NAVSUP...). The agency is its first two segments, title-cased:
+    "Dept of Defense / Dept of the Navy". Falls back to the department /
+    sub-tier join when the path is absent."""
+    path = raw.get("fullParentPathName") or ""
+    segments = [part.strip() for part in path.split(".") if part.strip()]
+    if segments:
+        return " / ".join(_title_segment(part) for part in segments[:2])
     department = raw.get("department") or ""
     sub_tier = raw.get("subTier") or ""
-    agency = " / ".join(part for part in (department, sub_tier) if part)
+    return " / ".join(part for part in (department, sub_tier) if part)
+
+
+def normalize_notice(raw: dict) -> dict:
+    """Reduce one API record to the spec's normalized notice shape."""
+    naics_codes = raw.get("naicsCodes")
+    if not isinstance(naics_codes, list) or not naics_codes:
+        naics_codes = [raw["naicsCode"]] if raw.get("naicsCode") else []
     return {
         "noticeId": raw.get("noticeId"),
         "title": raw.get("title") or "",
         "solicitationNumber": raw.get("solicitationNumber"),
-        "agency": agency,
+        "agency": derive_agency(raw),
         "type": raw.get("type"),
         "typeOfSetAside": raw.get("typeOfSetAside") or None,
         "naicsCode": raw.get("naicsCode"),
+        "naicsCodes": naics_codes,
         "pscCode": raw.get("classificationCode"),
         "postedDate": raw.get("postedDate"),
         "updatedDate": raw.get("updatedDate"),

@@ -40,6 +40,7 @@ def raw_notice(notice_id="N1", **overrides):
         "solicitationNumber": "SOL-1",
         "department": "DEPT OF TEST",
         "subTier": "Test Agency",
+        "fullParentPathName": "DEPT OF TEST.Test Agency.Division of Examples",
         "postedDate": "2026-12-20T00:00:00Z",
         "type": "Solicitation",
         "typeOfSetAside": "SBA",
@@ -110,8 +111,8 @@ class TestWindowsAndParams(unittest.TestCase):
                 "postedTo": "12/28/2026",
                 "limit": 50,
                 "offset": 5,
-                "naicsCode": "541611",
-                "pscCode": "R410",
+                "ncode": "541611",
+                "ccode": "R410",
                 "typeOfSetAside": "SBA",
                 "ptype": "o,k",
                 "title": "training",
@@ -320,7 +321,7 @@ class TestSearch(unittest.TestCase):
             "541611": payload([raw_notice("A"), raw_notice("B")]),
             "541512": payload([raw_notice("B"), raw_notice("C")]),
         }
-        fetch, calls = recording_fetch(lambda p: by_code[p["naicsCode"]])
+        fetch, calls = recording_fetch(lambda p: by_code[p["ncode"]])
         result = client.search(
             fetch, "2026-12-01", "2026-12-28", naics_codes=["541611", "541512"]
         )
@@ -331,7 +332,7 @@ class TestSearch(unittest.TestCase):
 
 def scan_fetch(records_by_code):
     def handler(params):
-        return payload(records_by_code.get(params.get("naicsCode"), []))
+        return payload(records_by_code.get(params.get("ncode"), []))
 
     return recording_fetch(handler)
 
@@ -417,8 +418,80 @@ class TestScanAndLedger(unittest.TestCase):
         self.assertEqual(result["profile"], "default")
         self.assertEqual([n["noticeId"] for n in result["new"]], ["ANY"])
         self.assertEqual(len(calls), 1)
-        self.assertNotIn("naicsCode", calls[0])
+        self.assertNotIn("ncode", calls[0])
         self.assertNotIn("ptype", calls[0])
+
+
+class TestScanGuards(unittest.TestCase):
+    """C-13: the scan's client-side guards and agency derivation."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger_path = os.path.join(self.tmp.name, "seen.jsonl")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_scan(self, fetch, profile=TEST_PROFILE):
+        return scan.run_scan(
+            fetch,
+            posted_from="2026-12-21",
+            posted_to="2026-12-28",
+            ledger_path=self.ledger_path,
+            today="2026-12-28",
+            profile=profile,
+        )
+
+    def test_tc13a_mixed_naics_pull_is_guarded(self):
+        records = [
+            raw_notice("ON-CODE"),
+            raw_notice("OFF-CODE", naicsCode="332919", naicsCodes=["332919"]),
+            raw_notice("LIST-CODE", naicsCode=None, naicsCodes=["541611"]),
+        ]
+        fetch, _ = scan_fetch({"541611": records})
+        result = self.run_scan(fetch)
+        ids = sorted(n["noticeId"] for n in result["new"])
+        self.assertEqual(ids, ["LIST-CODE", "ON-CODE"])
+        self.assertEqual(result["guardDropped"], 1)
+        entries = ledger.load_ledger(self.ledger_path)
+        self.assertNotIn("OFF-CODE", entries)
+
+    def test_tc13b_off_profile_types_are_dropped(self):
+        records = [
+            raw_notice("SOL", type="Solicitation"),
+            raw_notice("SS", type="sources sought"),
+            raw_notice("AWARD", type="Award Notice"),
+            raw_notice("JUST", type="Justification"),
+        ]
+        fetch, _ = scan_fetch({"541611": records})
+        result = self.run_scan(fetch)
+        ids = sorted(n["noticeId"] for n in result["new"])
+        self.assertEqual(ids, ["SOL", "SS"])
+        self.assertEqual(result["guardDropped"], 2)
+
+    def test_tc13c_agency_from_full_parent_path(self):
+        notice = client.normalize_notice(raw_notice("A"))
+        self.assertEqual(notice["agency"], "Dept of Test / Test Agency")
+        self.assertEqual(notice["naicsCodes"], ["541611"])
+        dhs = client.normalize_notice(
+            raw_notice(
+                "B",
+                fullParentPathName=(
+                    "HOMELAND SECURITY, DEPARTMENT OF."
+                    "US CUSTOMS AND BORDER PROTECTION.OFFICE OF ACQUISITION"
+                ),
+            )
+        )
+        self.assertEqual(
+            dhs["agency"],
+            "Homeland Security, Department of / US Customs and Border Protection",
+        )
+
+    def test_tc13c_agency_fallback_without_path(self):
+        raw = raw_notice("C")
+        del raw["fullParentPathName"]
+        notice = client.normalize_notice(raw)
+        self.assertEqual(notice["agency"], "DEPT OF TEST / Test Agency")
 
 
 class TestProfiles(unittest.TestCase):
@@ -476,7 +549,7 @@ class TestDigest(unittest.TestCase):
         }
         text = scan.render_digest(result)
         self.assertIn("Notice A", text)
-        self.assertIn("DEPT OF TEST", text)
+        self.assertIn("Dept of Test / Test Agency", text)
         self.assertIn("541611", text)
         self.assertIn("2027-01-15", text)
         self.assertIn("https://sam.gov/opp/A", text)

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+### Fixed
+
+- NAICS and PSC filters are now sent under the SAM.gov API's documented
+  parameter names (`ncode` and `ccode`). Version 0.1.0 sent names the API
+  silently ignores, so a filtered scan came back unfiltered.
+- The agency shown for each notice is now derived from the record's
+  `fullParentPathName` (first two segments, title-cased). Version 0.1.0
+  read fields the search records do not carry, so every agency printed
+  as not listed.
+- Scans now re-check every returned record client-side against the
+  profile's NAICS codes and notice types and drop anything off-profile,
+  so a server-side filter failure can never flood a digest or the seen
+  ledger again. Scan results report the dropped count as `guardDropped`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

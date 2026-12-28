@@ -14,13 +14,22 @@ Tests: TC-1a (conversion), TC-1b (reversed range), TC-1c (over one year).
 
 ## C-2: Parameters map to the API contract
 
+Amended 2026-12-28 (second amendment): the original claim named the wire
+parameters `naicsCode` and `pscCode`. The live API silently ignores both;
+the documented v2 names are `ncode` (NAICS) and `ccode` (PSC). The claim
+now reads:
+
 Claim: `search_opportunities` builds exactly the API parameters the spec
-names: `postedFrom`, `postedTo`, `limit`, `offset` always; `naicsCode`,
-`pscCode`, `typeOfSetAside`, `ptype`, `title`, `state` only when the matching
-filter is set. `limit` is clamped to 1..1000.
+names: `postedFrom`, `postedTo`, `limit`, `offset` always; `ncode`,
+`ccode`, `typeOfSetAside`, `ptype`, `title`, `state` only when the matching
+filter is set. `limit` is clamped to 1..1000. (The normalized notice shape
+keeps its own `naicsCode` / `pscCode` field names; only the wire
+parameters changed.)
 Falsifier: a mocked transport captures a request whose parameters differ from
 the expected map for a given input set.
 Tests: TC-2a (full filter set), TC-2b (minimal), TC-2c (limit clamp).
+Live corroboration 2026-12-28: `ncode=541611` with `ccode=R405` over 30
+days returned 5 records, all `classificationCode` R405.
 
 ## C-3: The key only travels through the transport, and never lands anywhere
 
@@ -128,11 +137,39 @@ intact (the shipped Axiovex example carries nine NAICS codes including
 541611, nine PSC codes, kept set-asides {`SBA`, unrestricted}, and notice
 types o/k/r/p); an unknown field, a mistyped field, a missing file, or
 malformed JSON raises `invalid_profile` before any API call; and with no
-profile configured, a scan makes one unfiltered pull (no `naicsCode`, no
-`ptype`) and keeps every set-aside.
+profile configured, a scan makes one unfiltered pull (no `ncode`, no
+`ptype`) and keeps every set-aside. (Parameter name corrected 2026-12-28:
+the wire name is `ncode`, per amended C-2.)
 Falsifier: the example profile loads with a field missing or altered; an
 invalid profile is accepted; or a default scan sends a filter parameter or
 drops a notice for its set-aside.
 Tests: TC-12a (example profile shape), TC-12b (default profile keeps
 everything), TC-12c (invalid profiles rejected), TC-12d (default-profile
 scan is unfiltered).
+
+## C-13: Scan guards drop off-profile records; agency comes from fullParentPathName
+
+Added 2026-12-28 (second amendment; see spec.md). Born of the first live
+scan, where the API silently ignored the misnamed NAICS parameter and
+returned the whole board.
+
+Claim: in the scan path (`run_scan`), a returned record is dropped before
+the set-aside gate and the ledger when (a) the active profile names NAICS
+codes and neither the record's `naicsCode` nor any entry of its
+`naicsCodes` list is in the profile's set, or (b) the active profile
+names notice types and the record's display `type` is not one of the
+display names those codes map to in `filters.py` (`o` Solicitation, `k`
+Combined Synopsis/Solicitation, `r` Sources Sought, `p` Presolicitation,
+matched case-insensitively). A profile naming no NAICS codes or no notice
+types guards on neither. Separately, the normalizer derives `agency` from
+the first two dot-separated segments of `fullParentPathName`,
+title-cased, and falls back to the department / sub-tier join when the
+path is absent.
+Falsifier: a mocked per-NAICS pull containing an off-profile NAICS record
+or an off-profile type (for example Award Notice under an o/k/r/p
+profile) appears in the scan's new/updated lists or in the ledger; or a
+record carrying `fullParentPathName` normalizes to an agency that is not
+its first two path segments.
+Tests: TC-13a (mixed-NAICS pull is guarded, including the `naicsCodes`
+list route), TC-13b (off-profile display types are dropped), TC-13c
+(agency derivation from `fullParentPathName`, plus the fallback).

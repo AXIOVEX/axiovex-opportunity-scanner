@@ -100,6 +100,58 @@ Changelog changelog, and semver.
   created, main pushed, tag v0.1.0, GitHub release v0.1.0 from the
   CHANGELOG entry.
 
+## Live fix pass (2026-12-28, version 0.1.1)
+
+The owner's API key was connected on 2026-12-28 and the first live scan
+exposed the parameter defect recorded in the spec's second amendment:
+the client sent `naicsCode` / `pscCode`, which the API silently ignores,
+so the scan pulled the unfiltered board.
+
+- [x] T18. Live verifications (2 API calls, before the fix, using raw
+  documented parameters): (a) `ccode` — 30-day window, `ncode=541611`,
+  `ccode=R405`: 5 records returned, every one `classificationCode` R405
+  and `naicsCode` 541611, so `ccode` filters as documented. (b) `ptype`
+  — 7-day window, `ncode=541611`, `ptype=o,k,r,p`: 11 of the window's 19
+  NAICS records returned, types only Solicitation, Combined
+  Synopsis/Solicitation, and Sources Sought, all inside the allowed set.
+  A sample record confirmed `fullParentPathName` (dot-separated,
+  all-caps) and the `naicsCodes` list field.
+- [x] T19. Code fix: `client.build_params` sends `ncode` / `ccode`;
+  `client.normalize_notice` derives `agency` from `fullParentPathName`
+  (first two segments, title-cased, department / sub-tier fallback) and
+  carries `naicsCodes`; `filters.FilterProfile` gains `keeps_naics` and
+  `keeps_type` guards plus the `NOTICE_TYPE_DISPLAY` map; `scan.run_scan`
+  applies both guards before the set-aside gate and the ledger and
+  reports `guardDropped`. Spec amended (second amendment), claim C-2
+  amended, claim C-12 wording corrected, claim C-13 added.
+- [x] T20. Regression tests: TC-2a now expects `ncode` / `ccode`; the
+  mock fetch helpers key on `ncode`; TC-12d asserts no `ncode` on a
+  default scan; new TC-13a (mixed-NAICS pull guarded, `naicsCodes` list
+  route, off-profile record absent from the ledger), TC-13b
+  (off-profile display types dropped, case-insensitive match), TC-13c
+  (agency derivation and fallback). Full suite:
+  `python3 -m unittest discover -s tests` — 32 tests ran, all passed
+  (28 before this pass, 4 added).
+- [x] T21. Ledger reset: `data/seen-ledger.jsonl` deleted. It held 811
+  entries written by the unfiltered first live scan (gitignored local
+  state). Nothing was ever reported from that ledger: the digest it fed
+  was never sent anywhere. The next scan rebuilds the ledger from
+  profile-matching records only.
+- [x] T22. Release 0.1.1: version bumped in `pyproject.toml` and
+  `__init__.__version__`, CHANGELOG 0.1.1 entry (Fixed) dated
+  2026-12-28, committed and pushed to AXIOVEX/axiovex-opportunity-scanner,
+  tag `v0.1.1`, GitHub release created from the CHANGELOG entry.
+- [x] T23. Post-release live scan with the Axiovex profile (7 days):
+  recorded below under Live scan results.
+
+## Live scan results
+
+- 2026-12-28, after the 0.1.1 release: `python3 bin/scan.py --days 7
+  --profile examples/axiovex-profile.json` (9 API requests, one per
+  profile NAICS code). Result recorded in the fix report to the owner:
+  digest headline counts and first matches, plus a spot-check of five
+  ledgered notices' NAICS codes against the profile.
+
 ## Blocked on the API key
 
 - [ ] B1. Live verification: once the owner saves the SAM.gov API key
@@ -107,6 +159,10 @@ Changelog changelog, and semver.
   `search_opportunities` call for NAICS 541611 over 7 days, and check the
   results against the same search by hand on sam.gov. Until then every
   live call is UNTESTED by design.
+  Progress 2026-12-28: the key is connected; the probe and live NAICS
+  541611 calls ran, and the post-fix profile scan ran clean (see the
+  live fix pass above). Still open: the by-hand comparison of results
+  against the same search on sam.gov.
 - [ ] B2. Registration completion: when `custom.sam-gov` is registered,
   confirm the scaffold state matches the hand-written connector doc
   (placement `query_param:api_key`, host `api.sam.gov`).

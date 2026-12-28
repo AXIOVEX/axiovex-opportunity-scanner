@@ -1,6 +1,6 @@
 # Spec 001: Axiovex Contract Opportunity Scanner
 
-Status: slice 1 built 2026-12-28 (federal leg, code complete, live call UNTESTED pending API key); public release 0.1.0 prepared 2026-12-28 (see Amendments)
+Status: slice 1 built 2026-12-28 (federal leg, code complete, live call UNTESTED pending API key); public release 0.1.0 prepared 2026-12-28; live-verified after the key landed and fixed at 0.1.1 the same day (see Amendments)
 Owner approval: Tristen Pierson, 2026-12-28, Axiovex Systems chat ("Build our own MCP scanner on the official API (recommended)"); public open-source release ordered the same day ("Add this MCP server to Axiovex repo with it properly scaffolded and made public...")
 Tier: 2, software without UI. No wireframes.
 
@@ -244,6 +244,53 @@ GitHub at release time; local test runs remain the verified path, recorded
 in tasks.md. Nothing in this amendment makes a live SAM.gov call: the live
 verification items B1 and B2 in tasks.md stay open until the owner's key
 exists.
+
+### Amendment 2026-12-28 (second): live-API parameter fix, agency derivation, client-side guards
+
+The owner's API key was connected on 2026-12-28 and the first live scan
+exposed a defect the mocked suite could not see: `client.py` sent the
+NAICS and PSC filters as `naicsCode` and `pscCode`, parameter names the
+Get Opportunities v2 API silently ignores. The scan therefore pulled
+unfiltered results (4,300 records in the 7-day window, versus 19 for
+NAICS 541611 alone) and wrote 811 non-matching entries into the local
+seen ledger before the defect was caught. That digest was never sent
+anywhere, and the polluted ledger was deleted the same day (recorded in
+tasks.md). Fixes, all verified against the live API on 2026-12-28:
+
+1. **Parameter names.** The NAICS filter is sent as `ncode` and the PSC
+   filter as `ccode`, the documented v2 parameter names. Live proof: a
+   30-day pull with `ncode=541611` and `ccode=R405` returned 5 records,
+   every one with `classificationCode` R405 and `naicsCode` 541611. The
+   normalized notice shape keeps its own field names (`naicsCode`,
+   `pscCode`); only the wire parameters change. Claim C-2 amended.
+2. **Agency derivation.** Search records carry no `organizationName`;
+   the agency hierarchy is the dot-separated `fullParentPathName`
+   (for example `DEPT OF DEFENSE.DEPT OF THE NAVY.NAVSUP...`). The
+   normalized `agency` is now the first two segments of that path,
+   title-cased with small words (of, the, and, for) kept lowercase and
+   short all-caps acronyms preserved: `Dept of Defense / Dept of the
+   Navy`. When `fullParentPathName` is absent, the normalizer falls back
+   to the previous department / sub-tier join. This supersedes the
+   "department / sub-tier joined" wording in the normalized notice shape
+   above. The normalized shape also gains a `naicsCodes` list (the API's
+   own list field, falling back to the single `naicsCode`).
+3. **Client-side guards in the scan path (defense in depth).** A server
+   that silently ignores a filter must not be able to flood a digest
+   again. `run_scan` now drops, before the set-aside gate and the
+   ledger, any returned record whose NAICS codes (`naicsCode` or the
+   `naicsCodes` list) do not intersect the active profile's NAICS set,
+   and any record whose display `type` is outside the profile's notice
+   types. The display-type map lives in `filters.py`: `o` Solicitation,
+   `k` Combined Synopsis/Solicitation, `r` Sources Sought,
+   `p` Presolicitation; matching is case-insensitive. A profile with no
+   NAICS codes or no notice types guards on neither. The scan result
+   gains a `guardDropped` count. The `ptype` request parameter was and
+   remains sent; live proof on 2026-12-28: the 7-day NAICS 541611 pull
+   with `ptype=o,k,r,p` returned 11 records, all of allowed types.
+   `search_opportunities` stays a pass-through search; the guards apply
+   to scans only. Claim C-13 added; claim C-12 wording corrected.
+
+Released as version 0.1.1 (patch: fixes, no interface change).
 
 ## Governance constraints carried into this build
 

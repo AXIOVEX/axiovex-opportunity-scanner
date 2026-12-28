@@ -34,6 +34,11 @@ Profile JSON schema (all fields optional):
 - notice_types: API ptype codes to request (o solicitation, k combined
   synopsis/solicitation, r sources sought, p presolicitation). Empty
   means no type filter.
+
+Scans also apply the profile client-side (FilterProfile.keeps_naics and
+keeps_type): the API silently ignores a filter parameter it does not
+recognize, so a scan never trusts that the server filtered. See claim
+C-13 in the spec.
 """
 from __future__ import annotations
 
@@ -45,6 +50,20 @@ from .errors import ScannerError
 
 # SAM.gov typeOfSetAside code for a total small business set-aside (FAR 19.5).
 SET_ASIDE_SMALL_BUSINESS = "SBA"
+
+# The API takes notice types as ptype codes on the request but reports
+# each record's type as a display string. This map is the bridge the
+# scan's client-side type guard checks against (spec 001, C-13).
+NOTICE_TYPE_DISPLAY = {
+    "o": "Solicitation",
+    "k": "Combined Synopsis/Solicitation",
+    "r": "Sources Sought",
+    "p": "Presolicitation",
+}
+
+
+def _display_key(value) -> str:
+    return " ".join(str(value or "").split()).lower()
 
 _PROFILE_KEYS = {"name", "naics_codes", "psc_codes", "kept_set_asides", "notice_types"}
 
@@ -64,6 +83,32 @@ class FilterProfile:
         if self.kept_set_asides is None:
             return True
         return notice.get("typeOfSetAside") in self.kept_set_asides
+
+    def keeps_naics(self, notice: dict) -> bool:
+        """Client-side NAICS guard (C-13): True when the profile names no
+        NAICS codes, or the notice's naicsCode / naicsCodes list
+        intersects the profile's set. Exists because the API silently
+        ignores a filter it does not recognize; a scan must not trust
+        that the server filtered."""
+        if not self.naics_codes:
+            return True
+        codes = set(notice.get("naicsCodes") or [])
+        if notice.get("naicsCode"):
+            codes.add(notice["naicsCode"])
+        return bool(codes.intersection(self.naics_codes))
+
+    def keeps_type(self, notice: dict) -> bool:
+        """Client-side notice-type guard (C-13): True when the profile
+        names no notice types, or the notice's display type is one of
+        the display names the profile's ptype codes map to."""
+        if not self.notice_types:
+            return True
+        allowed = {
+            _display_key(NOTICE_TYPE_DISPLAY[code])
+            for code in self.notice_types
+            if code in NOTICE_TYPE_DISPLAY
+        }
+        return _display_key(notice.get("type")) in allowed
 
 
 # No filters: the default when the caller configures nothing.

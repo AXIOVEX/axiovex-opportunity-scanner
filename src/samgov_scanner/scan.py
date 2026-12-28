@@ -1,9 +1,10 @@
 """run_scan: the shared code path behind the MCP scan_new tool and the CLI.
 
 Pulls a filter profile for a posted window, applies the profile's
-set-aside gate, dedupes against the seen ledger, updates the ledger, and
-returns only new and updated notices. With no profile, the default
-profile applies no filters.
+client-side NAICS and notice-type guards (C-13) and its set-aside gate,
+dedupes against the seen ledger, updates the ledger, and returns only
+new and updated notices. With no profile, the default profile applies
+no filters.
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ def run_scan(
     notice_types = list(profile.notice_types) or None
     fetched: dict[str, dict] = {}
     requests_used = 0
+    guard_dropped = 0
     for code in codes:
         result = client.search_all_pages(
             fetch,
@@ -62,6 +64,12 @@ def run_scan(
         )
         requests_used += result["requestsUsed"]
         for notice in result["notices"]:
+            # Client-side guards first (C-13): the API silently ignores
+            # a filter it does not recognize, so an off-profile record
+            # must never reach the set-aside gate or the ledger.
+            if not profile.keeps_naics(notice) or not profile.keeps_type(notice):
+                guard_dropped += 1
+                continue
             if not profile.keeps(notice):
                 continue
             fetched[notice["noticeId"]] = notice
@@ -87,6 +95,7 @@ def run_scan(
         "profile": profile.name,
         "window": {"postedFrom": posted_from, "postedTo": posted_to},
         "requestsUsed": requests_used,
+        "guardDropped": guard_dropped,
         "totalFetched": len(fetched),
         "newCount": len(new_notices),
         "updatedCount": len(updated_notices),
