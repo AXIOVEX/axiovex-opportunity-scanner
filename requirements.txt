@@ -1,5 +1,0 @@
-# The only third-party dependency, needed by the MCP server. The client,
-# ledger, scan, CLI, and tests are standard library only.
-# pyproject.toml carries the same pin for pip installs; this file is for
-# a plain virtualenv setup without installing the package.
-mcp==1.30.0

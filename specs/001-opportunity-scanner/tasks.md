@@ -158,6 +158,40 @@ so the scan pulled the unfiltered board.
   Navy"). Known cosmetic quirk: when the first two path segments are
   the same organization (NASA, VA), the agency line repeats it.
 
+## Go port pass (2026-12-28, suite version 0.2.0)
+
+Owner order, same day: one Go monorepo for all three opportunity
+servers (SAM.gov, Michigan spec 002, grants-intelligence spec 003),
+subfolder packaging, Python removed from main.
+
+- [x] T24. Go port of the SAM.gov server: `internal/samgov` (client,
+  transport, scan) and `cmd/samgov-scanner` (MCP server + `scan` CLI
+  subcommand), preserving the v0.1.1 behavior contract. Shared
+  `internal/profile`, `internal/ledger` (same on-disk format),
+  `internal/digest`, `internal/mcpx`, `internal/version`.
+- [x] T25. Credential exchange implemented natively in Go (authd unix
+  socket, `/v1/credentials/surrogate`, `custom.sam-gov`); the
+  `SAM_GOV_API_KEY` fallback and the C-3 invariant are unchanged and
+  still test-enforced (TC-3b now scans the Go sources).
+- [x] T26. Tests ported with the same TC IDs, plus TC-3f (error text
+  never carries the request URL — the first live Go call surfaced
+  Go's `*url.Error` embedding the credentialed URL in its text, and
+  a TLS handshake timeout from the default 10s handshake limit; the
+  transport unwraps URL errors and the production client allows a
+  30s handshake inside the 60s overall timeout). Full suite:
+  `go test ./...` — 45 tests, all passed. `go vet ./...` clean,
+  `gofmt` clean.
+- [x] T27. Live verification, 2026-12-28: MCP smoke test lists
+  `search_opportunities`, `get_opportunity`, `scan_new`; live scan
+  `dist/samgov-scanner scan --days 7 --profile
+  examples/axiovex-profile.json` matched 36 notices — the same count
+  as the Python 0.1.1 scan — with 0 new and 36 updated (the one-time
+  canonical-hash change noted in the spec amendment; every
+  `firstSeen` preserved, ledger still 36 lines).
+- [x] T28. Python removed from main (`src/`, `tests/`, `bin/`,
+  `pyproject.toml`, `requirements.txt`); v0.1.1 stands as the last
+  Python release at its tag. Suite released as v0.2.0.
+
 ## Blocked on the API key
 
 - [ ] B1. Live verification: once the owner saves the SAM.gov API key

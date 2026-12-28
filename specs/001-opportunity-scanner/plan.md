@@ -1,5 +1,31 @@
 # Plan: Spec 001 Opportunity Scanner
 
+## Amendment 2026-12-28 (Go port; three-server suite)
+
+The scanner is rewritten in Go and this repo becomes a three-server
+suite (specs 001, 002, 003). Layout:
+
+- `cmd/samgov-scanner`, `cmd/michigan-scanner`, `cmd/grants-intel`:
+  one binary per server; each is an MCP stdio server by default and a
+  scan CLI under its `scan` subcommand.
+- `internal/samgov`: the ported client, transport, and scan path.
+  The transport speaks the connector credential exchange natively
+  (authd over its unix socket) with the `SAM_GOV_API_KEY` fallback.
+- `internal/profile`, `internal/ledger`, `internal/digest`: the
+  shared profile schema, seen ledger (same on-disk format as the
+  Python build), and digest renderer, used by all three servers.
+- `internal/mcpx`: the thin MCP layer over the official Go SDK.
+- `internal/version`: the suite version stamp (0.2.0).
+
+Language rationale (owner ruling, 2026-12-28): Go — I/O-bound HTTP +
+JSON + a local ledger; single static binaries with zero runtime
+dependencies; the official MCP Go SDK; Rust + PyO3 would double the
+build and packaging surface for no measurable gain, and a Python
+runtime dependency is the install friction the binaries remove. The
+sections below describe the Python slice-1 design; where they
+conflict with this amendment, the amendment governs. The Python
+implementation remains at tags v0.1.0/v0.1.1.
+
 ## Amendment 2026-12-28 (public release)
 
 The scanner is published as a public open-source repo (AXIOVEX org) at
@@ -69,6 +95,11 @@ mocked exchange.
   unbounded (pagination stops at the API's reported `totalRecords`).
 
 ## State leg (design only, later slice)
+
+Superseded 2026-12-28: the state leg is now spec 002
+(`specs/002-michigan-scanner/`), which records the route research and
+the shipped skeleton. The design recorded below is what slice 1
+carried; spec 002 governs.
 
 Michigan SIGMA VSS publishes no public API, so there is nothing to wrap in
 an MCP tool. The recorded design for the state slice, when the owner orders

@@ -3,6 +3,13 @@
 Each claim carries a falsifier and at least one test case. Test IDs map to
 `tests/test_scanner.py` in the project.
 
+Go port (2026-12-28, third amendment): the test cases were ported to
+Go with the same TC IDs. They now live in `internal/samgov`
+(`client_test.go`, `transport_test.go`, `scan_test.go`),
+`internal/profile/profile_test.go`, and `internal/ledger/ledger_test.go`.
+The claim-to-test mapping below is unchanged except where an amendment
+says otherwise.
+
 ## C-1: Dates convert and validate before any call
 
 Claim: ISO input dates (`YYYY-MM-DD`) are converted to the API's
@@ -57,6 +64,18 @@ package and the CLI, run in the test suite), TC-3c (environment route used
 when the exchange is unavailable), TC-3d (connector preferred over the
 environment), TC-3e (no route available maps to `credential_unavailable`
 and fetches nothing).
+
+Go port (2026-12-28): TC-3a now exercises the real exchange protocol
+against a fake authd on a unix socket (the transport asks for the
+`custom.sam-gov` credential and fetches the surrogate URL it is
+given). TC-3b scans the Go sources under `internal/` and `cmd/`.
+Added TC-3f: error text never carries the request URL. Go's
+`*url.Error` embeds the URL, which holds the credential parameter;
+the transport unwraps it before formatting a failure, so neither the
+key nor the surrogate reaches a log through an error message.
+Falsifier for TC-3f: a mocked transport failure whose error is a
+`*url.Error` carrying the sentinel URL produces a scanner error
+whose text contains `api_key` or the surrogate.
 
 ## C-4: Redirects are refused on authenticated requests
 
@@ -127,6 +146,11 @@ tool calls, and prints the digest shape the spec defines.
 Falsifier: the CLI implements its own fetch or filter logic, or its output
 for a mocked scan lacks title, agency, NAICS, deadline, or link for a notice.
 Tests: TC-11 (digest rendering over a fabricated scan result).
+
+Go port (2026-12-28): the CLI is now the `scan` subcommand of the
+`samgov-scanner` binary; it calls the same `RunScan` in
+`internal/samgov` as the `scan_new` tool. The claim and TC-11 stand,
+with the digest rendered by `RenderDigest` over a fabricated result.
 
 ## C-12: Filter profiles load, validate, and default to no filters
 

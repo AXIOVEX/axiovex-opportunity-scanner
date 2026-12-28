@@ -292,6 +292,75 @@ tasks.md). Fixes, all verified against the live API on 2026-12-28:
 
 Released as version 0.1.1 (patch: fixes, no interface change).
 
+### Amendment 2026-12-28 (third): Go port; the scanner becomes a three-server suite
+
+Ordered by the owner the same day: all of Axiovex's opportunity
+tooling lives in this one repo, in Go — the SAM.gov server plus a new
+Michigan server (spec 002) and a new grants-intelligence server (spec
+003), packaged as subfolders with shared internal packages. Language
+ruling, recorded here and in the root README: **Go**. The workload is
+I/O-bound HTTP + JSON + a local ledger; Go gives single static
+binaries per server with zero runtime dependencies for users, an
+official MCP SDK (github.com/modelcontextprotocol/go-sdk), and a
+strong standard-library HTTP stack. Rust + PyO3 bindings would double
+the build and packaging surface for no measurable gain at this
+workload, and a Python runtime dependency is exactly the install
+friction the binaries remove.
+
+What changed:
+
+1. **Implementation language.** The SAM.gov server is ported from
+   Python to Go (`cmd/samgov-scanner` + `internal/samgov`), preserving
+   the v0.1.1 verified behavior exactly: wire parameters
+   `ncode`/`ccode`/`ptype`, agency derivation from
+   `fullParentPathName`, the client-side NAICS and notice-type guards
+   (C-13), the set-aside gate, the dual credential transport, and the
+   error contract. The Python test cases are ported to Go tests with
+   the same TC IDs (see claims.md).
+2. **Credential exchange in Go.** The connector route no longer
+   imports the host's Python helper. The Go transport speaks the
+   exchange protocol natively: a POST to authd over its unix socket
+   (`/v1/credentials/surrogate`, socket path from `JARVIS_AUTHD_SOCK`
+   or `/run/hatch/auth/authd.sock`) returns the `hsurr:` surrogate
+   entry for `custom.sam-gov`, whose `query_param` placement the
+   transport applies. The `SAM_GOV_API_KEY` environment fallback and
+   the C-3 invariant are unchanged.
+3. **Error text never carries the URL.** Go's `*url.Error` embeds the
+   request URL, which carries the credential parameter. The transport
+   unwraps it before formatting any failure, so neither the key nor
+   the surrogate can reach a log through an error message. (The first
+   live Go call surfaced exactly this, plus a TLS handshake timeout
+   from the default 10-second handshake limit; the production client
+   now allows 30 seconds for the handshake inside the 60-second
+   overall timeout.) Claim C-3 amended; test TC-3f added.
+4. **Shared packages.** Filter profiles, the seen ledger, and the
+   digest renderer moved to `internal/profile`, `internal/ledger`,
+   and `internal/digest`, shared with specs 002 and 003. The profile
+   schema grew optional fields the other servers use (`keywords`,
+   `commodity_codes`, `agencies`, `eligibilities`,
+   `funding_categories`, `funding_instruments`, `opp_statuses`);
+   unknown fields are still rejected. The on-disk ledger format is
+   unchanged, so a ledger written by the Python build stays valid:
+   the first Go scan of 2026-12-28 matched the same 36 notices and
+   preserved every `firstSeen`; because the canonical record hash is
+   computed over the Go normalized form, those 36 classified once as
+   `updated`. Steady state resumes from there.
+5. **CLI shape.** The Python `bin/scan.py` is replaced by the
+   `samgov-scanner scan` subcommand with the same flags and
+   semantics (`--days`, `--from`, `--to`, `--profile`, `--ledger`;
+   digest on stdout; exit 2 on error). The default ledger path is
+   `data/seen-ledger.jsonl` relative to the working directory (the
+   Python build anchored it to the project root); run from the repo
+   root, as the scheduled job does, or pass `--ledger`. The MCP
+   server is the same binary with no subcommand.
+6. **Python removed.** `src/`, `tests/`, `bin/`, `pyproject.toml`,
+   and `requirements.txt` leave main at this amendment. The Python
+   implementation stays reachable at tags v0.1.0 and v0.1.1; v0.1.1
+   is the last Python release.
+
+Released as suite version 0.2.0 (minor: new servers and a language
+port, no tool-contract change).
+
 ## Governance constraints carried into this build
 
 - Filter claims stay inside the nine registered NAICS and nine registered
